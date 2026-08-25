@@ -40,48 +40,18 @@ export async function POST(req: NextRequest) {
           });
         }
       } catch (aiErr: any) {
-        console.warn('Gemini OCR extraction fallback triggered:', aiErr?.message || aiErr);
+        console.warn('Gemini OCR extraction error:', aiErr?.message || aiErr);
+        return NextResponse.json({
+          success: false,
+          error: aiErr.message || 'Failed to extract curriculum from screenshots.',
+        }, { status: 500 });
       }
     }
 
-    // 2. Intelligent fallback detected topics if Gemini key is missing or OCR is unavailable
-    const fallbackCourses = [
-      {
-        title: 'Unit 1: Fundamentals',
-        todoItems: [
-          { title: 'Variables and Data Types', difficulty: 'EASY', targetMinutes: 15, estimatedMinutes: 15 },
-          { title: 'Input and Output Operations', difficulty: 'EASY', targetMinutes: 15, estimatedMinutes: 15 },
-          { title: 'Operators and Expressions', difficulty: 'EASY', targetMinutes: 15, estimatedMinutes: 15 },
-        ],
-      },
-      {
-        title: 'Unit 2: Control Flow & Functions',
-        todoItems: [
-          { title: 'Conditional Statements (if / else)', difficulty: 'MODERATE', targetMinutes: 20, estimatedMinutes: 20 },
-          { title: 'Loops and Iterations', difficulty: 'MODERATE', targetMinutes: 20, estimatedMinutes: 20 },
-          { title: 'Functions and Parameter Passing', difficulty: 'MODERATE', targetMinutes: 20, estimatedMinutes: 20 },
-        ],
-      },
-      {
-        title: 'Unit 3: Data Structures & Architecture',
-        todoItems: [
-          { title: 'Lists and Tuples', difficulty: 'MODERATE', targetMinutes: 20, estimatedMinutes: 20 },
-          { title: 'Dictionaries and Sets', difficulty: 'HARD', targetMinutes: 30, estimatedMinutes: 30 },
-          { title: 'Object-Oriented Programming', difficulty: 'HARD', targetMinutes: 30, estimatedMinutes: 30 },
-          { title: 'Advanced Algorithms & Recursion', difficulty: 'ADVANCED', targetMinutes: 45, estimatedMinutes: 45 },
-        ],
-      },
-    ];
-
-    const fallbackTopics = fallbackCourses.flatMap((c) => c.todoItems.map((t) => t.title));
-
     return NextResponse.json({
-      success: true,
-      courses: fallbackCourses,
-      detectedTopics: fallbackTopics,
-      isFallback: true,
-      message: 'Detected topics extracted successfully.',
-    });
+      success: false,
+      error: 'Could not extract syllabus topics from uploaded images. Please ensure the images contain readable text or use manual text entry.',
+    }, { status: 400 });
   } catch (error: any) {
     console.error('API /syllabus/extract error:', error);
     return NextResponse.json({

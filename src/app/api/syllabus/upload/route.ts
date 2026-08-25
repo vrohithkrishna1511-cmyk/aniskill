@@ -16,20 +16,18 @@ export async function POST(req: NextRequest) {
     }
 
     const session = await getServerSession(authOptions);
+    const email = session?.user?.email?.toLowerCase().trim();
+    if (!email) {
+      return NextResponse.json({ success: false, error: 'Unauthorized. Please sign in.' }, { status: 401 });
+    }
+
     const body = await req.json();
-    const { images = [] } = body;
-    const email = (session?.user?.email || body.email || 'shinobi@aniskill.local').toLowerCase().trim();
+    const { images = [], subjectId, subjectTitle } = body;
 
     // Get user identity
-    let user = await prisma.user.findUnique({ where: { email } });
+    const user = await prisma.user.findUnique({ where: { email } });
     if (!user) {
-      user = await prisma.user.create({
-        data: {
-          email,
-          name: '',
-          shinobiName: '',
-        },
-      });
+      return NextResponse.json({ success: false, error: 'User not found.' }, { status: 404 });
     }
 
     // Process screenshots with AI
@@ -45,22 +43,26 @@ export async function POST(req: NextRequest) {
       }, { status: 500 });
     }
 
-    const targetSubjectName = (extractedData.subjectName || 'New Subject').trim();
     const coursesToCreate = extractedData.courses || extractedData.units || [];
-
-    // Check if user already owns a subject with this title (Deduplication)
-    const allUserSubjects = await prisma.subject.findMany({
-      where: { userId: user.id }
-    });
-
-    const existingSubject = allUserSubjects.find(
-      (s: any) => s.title.toLowerCase().trim() === targetSubjectName.toLowerCase()
-    );
-
     let resultSubject;
 
-    if (existingSubject) {
-      // Append new courses to existing subject
+    if (subjectId) {
+      // Strictly verify subject ownership by authenticated user
+      const existingSubject = await prisma.subject.findFirst({
+        where: { id: subjectId, userId: user.id },
+        include: { courses: true },
+      });
+
+      if (!existingSubject) {
+        return NextResponse.json({
+          success: false,
+          error: 'Subject not found or does not belong to the authenticated user.',
+        }, { status: 404 });
+      }
+
+      const currentCourseCount = existingSubject.courses.length;
+
+      // Append new courses to existing subject with exact sequential ordering
       for (let cIdx = 0; cIdx < coursesToCreate.length; cIdx++) {
         const courseObj = coursesToCreate[cIdx] as any;
         const rawItems = courseObj.todoItems || courseObj.topics || [];
@@ -68,8 +70,8 @@ export async function POST(req: NextRequest) {
         await prisma.course.create({
           data: {
             subjectId: existingSubject.id,
-            title: courseObj.title,
-            order: cIdx,
+            title: courseObj.title || `Unit ${currentCourseCount + cIdx + 1}`,
+            order: currentCourseCount + cIdx,
             todoItems: {
               create: rawItems.map((item: any, iIdx: number) => ({
                 title: item.title,
@@ -95,14 +97,20 @@ export async function POST(req: NextRequest) {
         include: {
           courses: {
             include: {
-              todoItems: true,
+              todoItems: { orderBy: { order: 'asc' } },
             },
+            orderBy: { order: 'asc' },
           },
         },
       });
     } else {
+      const targetSubjectName = (subjectTitle || extractedData.subjectName || 'New Subject').trim();
+      const existingCount = await prisma.subject.count({
+        where: { userId: user.id },
+      });
+
       // Enforce 10-subject maximum account limit for new subjects
-      if (allUserSubjects.length >= 10) {
+      if (existingCount >= 10) {
         return NextResponse.json({
           success: false,
           error: 'Maximum limit of 10 subjects reached for your account. Please remove an existing subject before adding a new one.'
@@ -122,7 +130,7 @@ export async function POST(req: NextRequest) {
             create: coursesToCreate.map((course: any, cIdx: number) => {
               const rawItems = course.todoItems || course.topics || [];
               return {
-                title: course.title,
+                title: course.title || `Unit ${cIdx + 1}`,
                 order: cIdx,
                 todoItems: {
                   create: rawItems.map((item: any, iIdx: number) => ({
@@ -147,8 +155,9 @@ export async function POST(req: NextRequest) {
         include: {
           courses: {
             include: {
-              todoItems: true,
+              todoItems: { orderBy: { order: 'asc' } },
             },
+            orderBy: { order: 'asc' },
           },
         },
       });

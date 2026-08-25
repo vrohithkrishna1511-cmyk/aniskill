@@ -6,9 +6,10 @@ import { authOptions } from '@/lib/auth';
 export async function GET(req: NextRequest) {
   try {
     const session = await getServerSession(authOptions);
-    const { searchParams } = new URL(req.url);
-    const queryEmail = searchParams.get('email');
-    const email = (session?.user?.email || queryEmail || 'shinobi@aniskill.local').toLowerCase().trim();
+    const email = session?.user?.email?.toLowerCase().trim();
+    if (!email) {
+      return NextResponse.json({ success: false, error: 'Unauthorized. Please sign in.' }, { status: 401 });
+    }
 
     const user = await prisma.user.findUnique({ where: { email } });
     if (!user) {
@@ -30,19 +31,17 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const session = await getServerSession(authOptions);
+    const email = session?.user?.email?.toLowerCase().trim();
+    if (!email) {
+      return NextResponse.json({ success: false, error: 'Unauthorized. Please sign in.' }, { status: 401 });
+    }
+
     const body = await req.json();
     const { subject, subjectId, examDate, planData } = body;
-    const email = (session?.user?.email || body.email || 'shinobi@aniskill.local').toLowerCase().trim();
 
-    let user = await prisma.user.findUnique({ where: { email } });
+    const user = await prisma.user.findUnique({ where: { email } });
     if (!user) {
-      user = await prisma.user.create({
-        data: {
-          email,
-          name: '',
-          shinobiName: '',
-        },
-      });
+      return NextResponse.json({ success: false, error: 'User not found.' }, { status: 404 });
     }
 
     const serializedPlan = planData ? (typeof planData === 'string' ? planData : JSON.stringify(planData)) : null;

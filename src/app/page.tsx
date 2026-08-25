@@ -34,18 +34,25 @@ export default function Home() {
   const [phase, setPhase] = useState<AppPhase>('intro');
   const [mounted, setMounted] = useState(false);
 
-  // Sync phase with pathname after mount
+  // Sync phase with pathname after mount and redirect authenticated users
   useEffect(() => {
     setMounted(true);
+    if (authStatus === 'loading') {
+      return;
+    }
+    if (authStatus === 'authenticated') {
+      router.replace('/dashboard');
+      return;
+    }
     if (pathname === '/login') {
       setPhase('login');
     } else if (pathname === '/signup') {
       setPhase('signup');
     } else {
-      // On the root route '/', ALWAYS play the full intro video
+      // On the root route '/', play the full intro video for unauthenticated guests
       setPhase('intro');
     }
-  }, [pathname]);
+  }, [pathname, authStatus, router]);
 
   // Form states
   const [name, setName] = useState('');
@@ -58,7 +65,7 @@ export default function Home() {
 
   // Video Autoplay: Starts the intro video cleanly
   useEffect(() => {
-    if (phase === 'intro') {
+    if (phase === 'intro' && authStatus === 'unauthenticated') {
       if (pathname === '/login') {
         setPhase('login');
         return;
@@ -80,7 +87,7 @@ export default function Home() {
         }
       }
     }
-  }, [phase, pathname]);
+  }, [phase, pathname, authStatus]);
 
   // Video completion handler: Transition strictly to Google Authentication page when video ends naturally
   const handleVideoEnded = () => {

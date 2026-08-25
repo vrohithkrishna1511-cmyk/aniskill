@@ -18,7 +18,8 @@ export const TrainingTimer: React.FC = () => {
     isFocusMode,
     setTrainingSeconds,
     resetDailyMissionForNextSubject,
-    refreshSyllabus
+    refreshSyllabus,
+    completeTopic
   } = useApp();
 
   const [showWarningModal, setShowWarningModal] = React.useState(false);
@@ -210,25 +211,30 @@ export const TrainingTimer: React.FC = () => {
 
             <button
               onClick={async () => {
-                finishTraining();
-                // Submit topic completion to backend API
-                if (dailyMission.topicIds && dailyMission.topicIds.length > 0) {
-                  try {
-                    await fetch('/api/study/session', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({
-                        action: 'END_TRAINING',
-                        sessionId: `sess-${Date.now()}`,
-                        durationSeconds: Math.max(60, (dailyMission.requiredSeconds || 900) - trainingSeconds),
-                        topicsCovered: dailyMission.topicIds,
-                      }),
-                    });
-                    // Refresh database syllabus state so completed topic updates progress percentage
-                    refreshSyllabus();
-                  } catch (e) {
-                    console.error('Error submitting topic completion:', e);
-                  }
+                const targetTopic = dailyMission.scheduledTopics?.find(t => !t.completed && t.status !== 'COMPLETED') || dailyMission.scheduledTopics?.[0];
+                const targetId = targetTopic?.todoItemId || targetTopic?.topicId || targetTopic?.id || targetTopic?.title;
+                if (!targetId) return;
+
+                const res = await completeTopic(targetId, true);
+                if (!res.success) {
+                  alert(res.error || 'Cannot complete topic out of sequence.');
+                  return;
+                }
+
+                // Submit topic study session record to backend
+                try {
+                  await fetch('/api/study/session', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      action: 'END_TRAINING',
+                      sessionId: `sess-${Date.now()}`,
+                      durationSeconds: Math.max(60, (dailyMission.requiredSeconds || 900) - trainingSeconds),
+                      topicsCovered: [targetId],
+                    }),
+                  });
+                } catch (e) {
+                  console.error('Error submitting topic completion session:', e);
                 }
               }}
               className="px-3.5 py-1.5 rounded-xl font-hud font-extrabold text-xs tracking-wider text-black bg-gradient-to-r from-emerald-400 via-teal-300 to-emerald-500 hover:from-emerald-300 hover:to-teal-200 shadow-[0_0_20px_rgba(16,185,129,0.4)] flex items-center space-x-1.5 cursor-pointer transform hover:scale-105"

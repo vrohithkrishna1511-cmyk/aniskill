@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getUserBestTiming } from '@/lib/rivalry';
+import { getServerSession } from 'next-auth';
+import { authOptions } from '@/lib/auth';
 
 async function enrichRoomWithBestTimings(room: any) {
   if (!room) return null;
@@ -28,8 +30,14 @@ async function enrichRoomWithBestTimings(room: any) {
 
 export async function POST(req: NextRequest) {
   try {
+    const session = await getServerSession(authOptions);
+    const email = session?.user?.email?.toLowerCase().trim();
+    if (!email) {
+      return NextResponse.json({ success: false, error: 'Unauthorized. Please sign in.' }, { status: 401 });
+    }
+
     const body = await req.json();
-    const { action = 'CREATE', email = 'shinobi@aniskill.local', roomCode, mode = '1 HOUR', subjectName = 'Python' } = body;
+    const { action = 'CREATE', roomCode, mode = '1 HOUR', subjectName = 'Python' } = body;
 
     const user = await prisma.user.findUnique({ where: { email } });
     if (!user) {
@@ -136,13 +144,22 @@ export async function POST(req: NextRequest) {
 
 export async function GET(req: NextRequest) {
   try {
+    const session = await getServerSession(authOptions);
+    const email = session?.user?.email?.toLowerCase().trim();
+    if (!email) {
+      return NextResponse.json({ success: false, error: 'Unauthorized. Please sign in.' }, { status: 401 });
+    }
+
     const { searchParams } = new URL(req.url);
     const roomCode = searchParams.get('roomCode');
-    const email = searchParams.get('email') || 'shinobi@aniskill.local';
+
+    const user = await prisma.user.findUnique({ where: { email } });
+    if (!user) {
+      return NextResponse.json({ success: false, error: 'User not found' }, { status: 404 });
+    }
 
     if (!roomCode) {
-      const user = await prisma.user.findUnique({ where: { email } });
-      const userBest = user ? await getUserBestTiming(user.id) : null;
+      const userBest = await getUserBestTiming(user.id);
       return NextResponse.json({ success: true, userBestTiming: userBest });
     }
 

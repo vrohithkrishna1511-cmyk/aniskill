@@ -52,8 +52,7 @@ export default function DashboardPage() {
     openGuideAcademy
   } = useApp();
 
-  // Prevent Dashboard Flash:
-  // Only render dashboard when user is authenticated AND has entered the academy in active session
+  // Only render dashboard when user is authenticated
   useEffect(() => {
     if (authStatus === 'loading') return;
 
@@ -63,11 +62,6 @@ export default function DashboardPage() {
     }
 
     if (authStatus === 'authenticated') {
-      const hasEntered = typeof window !== 'undefined' ? sessionStorage.getItem('aniskill_academy_entered') : null;
-      if (hasEntered !== 'true') {
-        router.replace('/');
-        return;
-      }
       setIsAuthorized(true);
     }
   }, [authStatus, router]);

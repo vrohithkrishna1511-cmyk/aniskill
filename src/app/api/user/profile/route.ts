@@ -14,9 +14,10 @@ async function getSafeSession() {
 export async function GET(req: NextRequest) {
   try {
     const session = await getSafeSession();
-    const { searchParams } = new URL(req.url);
-    const queryEmail = searchParams.get('email');
-    const email = (session?.user?.email || queryEmail || 'shinobi@aniskill.local').toLowerCase().trim();
+    const email = session?.user?.email?.toLowerCase().trim();
+    if (!email) {
+      return NextResponse.json({ success: false, error: 'Unauthorized. Please sign in.' }, { status: 401 });
+    }
 
     let user = await prisma.user.findUnique({
       where: { email },
@@ -52,8 +53,11 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const session = await getSafeSession();
+    const email = session?.user?.email?.toLowerCase().trim();
+    if (!email) {
+      return NextResponse.json({ success: false, error: 'Unauthorized. Please sign in.' }, { status: 401 });
+    }
     const body = await req.json();
-    const email = (session?.user?.email || body.email || 'shinobi@aniskill.local').toLowerCase().trim();
     const { shinobiName, nickname, dailyAvailableMinutes, rank } = body;
 
     const cleanShinobiName = shinobiName && shinobiName !== 'null' && shinobiName !== 'undefined' ? shinobiName.trim() : undefined;

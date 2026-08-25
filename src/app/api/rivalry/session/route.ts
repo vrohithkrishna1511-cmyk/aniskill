@@ -1,11 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { getServerSession } from 'next-auth';
+import { authOptions } from '@/lib/auth';
 import { getUserBestTiming } from '@/lib/rivalry';
 
 export async function POST(req: NextRequest) {
   try {
+    const session = await getServerSession(authOptions);
+    const email = session?.user?.email?.toLowerCase().trim();
+    if (!email) {
+      return NextResponse.json({ success: false, error: 'Unauthorized. Please sign in.' }, { status: 401 });
+    }
+
     const body = await req.json();
-    const { action = 'START', roomCode, email = 'shinobi@aniskill.local', durationSeconds = 0, completedItems = [], completedTopics = [] } = body;
+    const { action = 'START', roomCode, durationSeconds = 0, completedItems = [], completedTopics = [] } = body;
     const itemList = completedItems.length > 0 ? completedItems : completedTopics;
 
     const user = await prisma.user.findUnique({ where: { email } });

@@ -6,8 +6,7 @@ import { motion } from 'framer-motion';
 import {
   ArrowLeft,
   CheckCircle2,
-  Square,
-  CheckSquare,
+  Lock,
   Clock,
   Zap,
   Target,
@@ -27,8 +26,8 @@ interface TopicSelectorProps {
   selectedTopicIds: string[];
   completedTopicIds: Set<string>;
   onToggleTopic: (topicId: string) => void;
-  onSelectAll: () => void;
-  onClearAll: () => void;
+  onSelectAll?: () => void;
+  onClearAll?: () => void;
   onChangeSubject: () => void;
   onStartTraining: () => void;
 }
@@ -38,16 +37,14 @@ export const TopicSelector: React.FC<TopicSelectorProps> = ({
   selectedTopicIds,
   completedTopicIds,
   onToggleTopic,
-  onSelectAll,
-  onClearAll,
   onChangeSubject,
   onStartTraining
 }) => {
-  // Extract all topics from subject's courses / chapters
-  const allTopics: FlatTopic[] = [];
+  // Extract all topics from subject's courses in exact order
+  const allOrderedTopics: FlatTopic[] = [];
   (subject.courses || subject.chapters || []).forEach(c => {
     (c.todoItems || c.topics || []).forEach((t: TodoItem) => {
-      allTopics.push({
+      allOrderedTopics.push({
         ...t,
         courseId: c.id,
         courseTitle: c.title
@@ -57,24 +54,42 @@ export const TopicSelector: React.FC<TopicSelectorProps> = ({
 
   const [difficultyFilter, setDifficultyFilter] = useState<'ALL' | 'EASY' | 'MODERATE' | 'HARD' | 'ADVANCED'>('ALL');
 
-  // Filter topics by selected difficulty practice level if active
-  const filteredTopics = allTopics.filter(t => {
+  // Compute sequential states: COMPLETED, CURRENT (Unlocked), LOCKED
+  let foundCurrent = false;
+  const topicsWithProgression = allOrderedTopics.map((topic, index) => {
+    const isCompleted = Boolean(
+      topic.completed ||
+      topic.status === 'COMPLETED' ||
+      completedTopicIds.has(topic.id) ||
+      completedTopicIds.has(topic.title)
+    );
+
+    if (isCompleted) {
+      return { topic, state: 'COMPLETED' as const, index };
+    } else if (!foundCurrent) {
+      foundCurrent = true;
+      return { topic, state: 'CURRENT' as const, index };
+    } else {
+      return { topic, state: 'LOCKED' as const, index };
+    }
+  });
+
+  const currentTopicItem = topicsWithProgression.find(t => t.state === 'CURRENT')?.topic || allOrderedTopics[0];
+  const completedCountInSubject = topicsWithProgression.filter(t => t.state === 'COMPLETED').length;
+  const currentProgressionIndex = topicsWithProgression.findIndex(t => t.state === 'CURRENT');
+  const displayProgressionNumber = currentProgressionIndex >= 0 ? currentProgressionIndex + 1 : allOrderedTopics.length;
+
+  const filteredTopics = topicsWithProgression.filter(({ topic }) => {
     if (difficultyFilter === 'ALL') return true;
-    const diff = t.difficulty === 'EASY' ? 'EASY' : t.difficulty === 'ADVANCED' ? 'ADVANCED' : (t.difficulty === 'HARD' || t.difficulty === 'COMPLEX' || t.difficulty === 'VERY_HARD') ? 'HARD' : 'MODERATE';
+    const diff = topic.difficulty === 'EASY' ? 'EASY' : topic.difficulty === 'ADVANCED' ? 'ADVANCED' : (topic.difficulty === 'HARD' || topic.difficulty === 'COMPLEX' || topic.difficulty === 'VERY_HARD') ? 'HARD' : 'MODERATE';
     return diff === difficultyFilter;
   });
 
-  // Calculate total minutes for selected topics
-  const totalMinutes = allTopics
-    .filter(t => selectedTopicIds.includes(t.id) || selectedTopicIds.includes(t.title))
-    .reduce((acc, t) => acc + (t.targetMinutes || t.requiredMinutes || 20), 0);
-
-  const completedCountInSubject = allTopics.filter(t =>
-    t.completed || t.status === 'COMPLETED' || completedTopicIds.has(t.id) || completedTopicIds.has(t.title)
-  ).length;
+  // Calculate target minutes for the current active topic
+  const activeTopicTargetMinutes = currentTopicItem?.targetMinutes || currentTopicItem?.requiredMinutes || 20;
 
   // 1. EMPTY TOPICS STATE
-  if (allTopics.length === 0) {
+  if (allOrderedTopics.length === 0) {
     return (
       <div className="w-full space-y-6">
         <div className="flex items-center space-x-3 pb-4 border-b border-zinc-800/80">
@@ -126,7 +141,6 @@ export const TopicSelector: React.FC<TopicSelectorProps> = ({
     );
   }
 
-  // 2. DYNAMIC TOPIC SELECTION
   return (
     <div className="w-full relative space-y-6">
       {/* TOP BAR / NAVIGATION */}
@@ -145,11 +159,11 @@ export const TopicSelector: React.FC<TopicSelectorProps> = ({
           <div>
             <div className="flex items-center space-x-2">
               <span className="text-[10px] font-hud text-orange-400 tracking-widest uppercase font-bold">
-                STAGE 2 • SYLLABUS TOPIC SELECTION
+                STAGE 2 • SYLLABUS PROGRESSION PATHWAY
               </span>
             </div>
             <h2 className="text-xl sm:text-2xl font-extrabold font-hud text-white tracking-wider uppercase flex items-center space-x-2 break-words">
-              <span>{subject.title} SYLLABUS</span>
+              <span>{subject.title} CURRICULUM</span>
             </h2>
           </div>
         </div>
@@ -158,12 +172,12 @@ export const TopicSelector: React.FC<TopicSelectorProps> = ({
         <div className="flex items-center space-x-3">
           <div className="px-3.5 py-1.5 rounded-xl bg-zinc-900/80 border border-zinc-800 text-[11px] font-hud text-gray-400 flex items-center space-x-1.5">
             <BookOpen className="w-3.5 h-3.5 text-zinc-400" />
-            <span>TOTAL: <strong className="text-white">{allTopics.length}</strong></span>
+            <span>TOTAL: <strong className="text-white">{allOrderedTopics.length}</strong></span>
           </div>
 
           <div className="px-3.5 py-1.5 rounded-full bg-emerald-950/40 border border-emerald-500/30 text-[11px] font-hud text-emerald-400 flex items-center space-x-1.5">
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-            <span>COMPLETED: <strong className="text-emerald-300">{completedCountInSubject}/{allTopics.length}</strong></span>
+            <span>COMPLETED: <strong className="text-emerald-300">{completedCountInSubject}/{allOrderedTopics.length}</strong></span>
           </div>
         </div>
       </div>
@@ -178,7 +192,7 @@ export const TopicSelector: React.FC<TopicSelectorProps> = ({
               : 'bg-zinc-900/80 border-zinc-800 text-gray-400 hover:text-white'
           }`}
         >
-          ALL TOPICS ({allTopics.length})
+          ALL TOPICS ({allOrderedTopics.length})
         </button>
         <button
           onClick={() => setDifficultyFilter('EASY')}
@@ -222,40 +236,29 @@ export const TopicSelector: React.FC<TopicSelectorProps> = ({
         </button>
       </div>
 
-      {/* SYLLABUS CONTROLS */}
+      {/* PROGRESSION INFO BANNER */}
       <div className="p-4 sm:p-5 rounded-2xl bg-zinc-950/80 border border-zinc-800/90 flex flex-col sm:flex-row items-center justify-between gap-4">
         <div className="flex items-center space-x-2 text-xs font-hud text-gray-300">
           <Sparkles className="w-4 h-4 text-orange-400 animate-pulse" />
           <span>
-            Select the specific topics you want to train in today's mission.
+            Syllabus progression unlocks sequentially. Master each topic in order to advance.
           </span>
         </div>
 
-        <div className="flex items-center space-x-2 w-full sm:w-auto">
-          <button
-            onClick={onSelectAll}
-            className="flex-1 sm:flex-initial px-3 py-1.5 rounded-lg text-xs font-hud font-bold text-orange-400 hover:text-orange-300 bg-orange-950/30 border border-orange-500/30 hover:border-orange-500/60 transition-all cursor-pointer"
-          >
-            SELECT ALL
-          </button>
-          <button
-            onClick={onClearAll}
-            className="flex-1 sm:flex-initial px-3 py-1.5 rounded-lg text-xs font-hud font-bold text-gray-400 hover:text-gray-200 bg-zinc-900 border border-zinc-800 hover:border-zinc-700 transition-all cursor-pointer"
-          >
-            CLEAR SELECTION
-          </button>
+        <div className="flex items-center space-x-2 text-xs font-hud">
+          <span className="text-gray-400">CURRENT TARGET:</span>
+          <span className="text-orange-400 font-bold px-2.5 py-1 rounded-lg bg-orange-950/60 border border-orange-500/30">
+            TOPIC {displayProgressionNumber} OF {allOrderedTopics.length}
+          </span>
         </div>
       </div>
 
-      {/* TOPICS LIST */}
+      {/* TOPICS LIST WITH SEQUENTIAL STATES */}
       <div className="space-y-3">
-        {filteredTopics.map((topic, index) => {
-          const isSelected = selectedTopicIds.includes(topic.id) || selectedTopicIds.includes(topic.title);
-          const isCompleted =
-            topic.completed ||
-            topic.status === 'COMPLETED' ||
-            completedTopicIds.has(topic.id) ||
-            completedTopicIds.has(topic.title);
+        {filteredTopics.map(({ topic, state, index }) => {
+          const isCurrent = state === 'CURRENT';
+          const isCompleted = state === 'COMPLETED';
+          const isLocked = state === 'LOCKED';
 
           const diff =
             topic.difficulty === 'EASY'
@@ -280,37 +283,53 @@ export const TopicSelector: React.FC<TopicSelectorProps> = ({
           return (
             <motion.div
               key={topic.id || index}
-              onClick={() => onToggleTopic(topic.id || topic.title)}
-              whileHover={{ scale: 1.005 }}
-              whileTap={{ scale: 0.995 }}
+              onClick={() => {
+                if (isCurrent) {
+                  onToggleTopic(topic.id || topic.title);
+                }
+              }}
+              whileHover={isCurrent ? { scale: 1.005 } : {}}
+              whileTap={isCurrent ? { scale: 0.995 } : {}}
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: index * 0.02, duration: 0.2 }}
-              className={`p-4 sm:p-5 rounded-2xl border transition-all duration-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4 cursor-pointer select-none ${
-                isSelected
-                  ? 'bg-orange-950/20 border-orange-500/70 shadow-[0_0_20px_rgba(255,107,0,0.15)] ring-1 ring-orange-500/30'
-                  : 'bg-zinc-950/70 border-zinc-800/80 hover:border-zinc-700 hover:bg-zinc-900/40'
+              className={`p-4 sm:p-5 rounded-2xl border transition-all duration-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4 select-none ${
+                isCurrent
+                  ? 'bg-orange-950/30 border-orange-500/80 shadow-[0_0_25px_rgba(255,107,0,0.2)] ring-1 ring-orange-500/50 cursor-pointer'
+                  : isCompleted
+                  ? 'bg-emerald-950/20 border-emerald-500/30 text-emerald-300'
+                  : 'bg-zinc-950/40 border-zinc-900 text-zinc-600 opacity-60 cursor-not-allowed'
               }`}
             >
-              {/* LEFT: CHECKBOX + TOPIC NUMBER + TITLE */}
+              {/* LEFT: STATUS ICON + NUMBER + TITLE */}
               <div className="flex items-start sm:items-center space-x-3.5 flex-1 min-w-0">
                 <div className="pt-0.5 sm:pt-0 flex-shrink-0">
-                  {isSelected ? (
-                    <CheckSquare className="w-5 h-5 text-orange-500" />
+                  {isCompleted ? (
+                    <CheckCircle2 className="w-5 h-5 text-emerald-400" />
+                  ) : isCurrent ? (
+                    <div className="w-5 h-5 rounded-full bg-orange-500 flex items-center justify-center shadow-[0_0_10px_rgba(255,107,0,0.5)]">
+                      <Zap className="w-3 h-3 text-black fill-current" />
+                    </div>
                   ) : (
-                    <Square className="w-5 h-5 text-zinc-600 hover:text-zinc-400" />
+                    <Lock className="w-4 h-4 text-zinc-600" />
                   )}
                 </div>
 
-                <span className="text-xs font-hud font-extrabold text-orange-400 flex-shrink-0 pt-0.5 sm:pt-0">
+                <span className={`text-xs font-hud font-extrabold flex-shrink-0 pt-0.5 sm:pt-0 ${
+                  isCurrent ? 'text-orange-400' : isCompleted ? 'text-emerald-400' : 'text-zinc-600'
+                }`}>
                   #{index + 1}
                 </span>
 
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center space-x-2 flex-wrap">
                     <h4
-                      className={`font-title font-bold text-sm sm:text-base text-white break-words ${
-                        isCompleted ? 'text-gray-300' : ''
+                      className={`font-title font-bold text-sm sm:text-base break-words ${
+                        isCurrent
+                          ? 'text-white'
+                          : isCompleted
+                          ? 'text-emerald-100'
+                          : 'text-zinc-500'
                       }`}
                     >
                       {topic.title}
@@ -320,6 +339,19 @@ export const TopicSelector: React.FC<TopicSelectorProps> = ({
                       <span className="px-2 py-0.5 rounded-md bg-emerald-950/80 border border-emerald-500/40 text-emerald-400 text-[10px] font-hud font-bold inline-flex items-center space-x-1">
                         <CheckCircle2 className="w-3 h-3 text-emerald-400" />
                         <span>COMPLETED</span>
+                      </span>
+                    )}
+
+                    {isCurrent && (
+                      <span className="px-2 py-0.5 rounded-md bg-orange-950/80 border border-orange-500/50 text-orange-300 text-[10px] font-hud font-bold inline-flex items-center space-x-1 animate-pulse">
+                        <span>▶ CURRENT TARGET</span>
+                      </span>
+                    )}
+
+                    {isLocked && (
+                      <span className="px-2 py-0.5 rounded-md bg-zinc-900 border border-zinc-800 text-zinc-500 text-[10px] font-hud inline-flex items-center space-x-1">
+                        <Lock className="w-2.5 h-2.5" />
+                        <span>LOCKED</span>
                       </span>
                     )}
                   </div>
@@ -357,12 +389,14 @@ export const TopicSelector: React.FC<TopicSelectorProps> = ({
 
           <div>
             <div className="text-xs font-hud text-gray-400 uppercase tracking-wider">
-              MISSION TARGET SUMMARY
+              ACTIVE TRAINING TARGET
             </div>
             <div className="text-sm sm:text-base font-hud font-extrabold text-white">
-              <span className="text-orange-400">{selectedTopicIds.length}</span> Topics Selected
+              <span className="text-orange-400">{currentTopicItem ? currentTopicItem.title : 'All Topics Completed'}</span>
               <span className="text-zinc-600 mx-2">•</span>
-              <span className="text-cyan-400">{totalMinutes} MIN</span> Estimated Mission Time
+              <span className="text-cyan-400">{activeTopicTargetMinutes} MIN Target</span>
+              <span className="text-zinc-600 mx-2">•</span>
+              <span className="text-zinc-400 text-xs">Progression: {displayProgressionNumber} / {allOrderedTopics.length}</span>
             </div>
           </div>
         </div>
@@ -377,12 +411,7 @@ export const TopicSelector: React.FC<TopicSelectorProps> = ({
 
           <button
             onClick={onStartTraining}
-            disabled={selectedTopicIds.length === 0}
-            className={`flex-1 sm:flex-initial px-8 py-3.5 rounded-xl font-hud font-extrabold text-xs tracking-widest flex items-center justify-center space-x-2 transition-all ${
-              selectedTopicIds.length > 0
-                ? 'text-black bg-gradient-to-r from-orange-500 via-amber-400 to-orange-500 hover:from-orange-400 hover:to-amber-300 shadow-[0_0_25px_rgba(255,107,0,0.5)] transform hover:scale-[1.02] cursor-pointer'
-                : 'text-zinc-500 bg-zinc-900 border border-zinc-800 cursor-not-allowed opacity-60'
-            }`}
+            className="flex-1 sm:flex-initial px-8 py-3.5 rounded-xl font-hud font-extrabold text-xs tracking-widest flex items-center justify-center space-x-2 transition-all text-black bg-gradient-to-r from-orange-500 via-amber-400 to-orange-500 hover:from-orange-400 hover:to-amber-300 shadow-[0_0_25px_rgba(255,107,0,0.5)] transform hover:scale-[1.02] cursor-pointer"
           >
             <Zap className="w-4 h-4 fill-current" />
             <span>START TRAINING</span>

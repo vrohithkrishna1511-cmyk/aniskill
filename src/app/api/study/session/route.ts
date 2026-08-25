@@ -14,6 +14,11 @@ async function getSafeSession() {
 export async function POST(req: NextRequest) {
   try {
     const session = await getSafeSession();
+    const email = session?.user?.email?.toLowerCase().trim();
+    if (!email) {
+      return NextResponse.json({ success: false, error: 'Unauthorized. Please sign in.' }, { status: 401 });
+    }
+
     const body = await req.json();
     const {
       action = 'START',
@@ -22,18 +27,11 @@ export async function POST(req: NextRequest) {
       itemsCovered = [],
       topicsCovered = []
     } = body;
-    const email = (session?.user?.email || body.email || 'shinobi@aniskill.local').toLowerCase().trim();
     const coveredList: string[] = itemsCovered.length > 0 ? itemsCovered : topicsCovered;
 
-    let user = await prisma.user.findUnique({ where: { email } });
+    const user = await prisma.user.findUnique({ where: { email } });
     if (!user) {
-      user = await prisma.user.create({
-        data: {
-          email,
-          name: session?.user?.name || '',
-          shinobiName: session?.user?.name || '',
-        },
-      });
+      return NextResponse.json({ success: false, error: 'User not found.' }, { status: 404 });
     }
 
     if (action === 'START') {
@@ -101,10 +99,38 @@ export async function POST(req: NextRequest) {
               { title: itemRef, course: { subject: { userId: user.id } } },
               { normalizedTitle: itemRef, course: { subject: { userId: user.id } } }
             ]
-          }
+          },
+          include: {
+            course: true,
+          },
         });
 
         if (item) {
+          // Enforce sequential completion
+          const subjectWithTopics = await prisma.subject.findFirst({
+            where: { id: item.course.subjectId, userId: user.id },
+            include: {
+              courses: {
+                include: {
+                  todoItems: { orderBy: { order: 'asc' } },
+                },
+                orderBy: { order: 'asc' },
+              },
+            },
+          });
+
+          if (subjectWithTopics) {
+            const allOrderedTopics = subjectWithTopics.courses.flatMap((c) => c.todoItems);
+            const targetIndex = allOrderedTopics.findIndex((t) => t.id === item.id);
+            if (targetIndex > 0) {
+              const incompletePredecessor = allOrderedTopics.slice(0, targetIndex).find((t) => t.status !== 'COMPLETED');
+              if (incompletePredecessor) {
+                // Skip out-of-sequence completion
+                continue;
+              }
+            }
+          }
+
           const newActual = item.actualMinutes + minutesSpentPerTopic;
           const newAttempts = item.attemptCount + 1;
 

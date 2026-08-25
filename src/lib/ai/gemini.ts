@@ -212,8 +212,9 @@ export function parseSyllabusTextLocally(rawText: string, defaultSubjectTitle: s
   const unitHeaderPattern = /^(unit|module|chapter|part|section|block)\s*[\dIVXLCDM\w\-_:]+/i;
   
   const courses: { title: string; todoItems: ExtractedTodoItem[] }[] = [];
-  let currentCourseTitle = 'Unit 1';
+  let currentCourseTitle = `${defaultSubjectTitle} Curriculum`;
   let currentItems: ExtractedTodoItem[] = [];
+  let unitCount = 0;
 
   for (const line of lines) {
     // Check if line should be skipped
@@ -230,42 +231,47 @@ export function parseSyllabusTextLocally(rawText: string, defaultSubjectTitle: s
         });
         currentItems = [];
       }
+      unitCount++;
       currentCourseTitle = line.replace(/^#{1,3}\s*/, '').trim();
       continue;
     }
 
-    // Clean topic title but preserve original user wording
+    // Clean topic title but preserve original user wording (strip leading numbers, bullets)
     const cleanTopic = line.replace(/^[\s•\-\*–—\d\.\)\:]+/, '').trim();
-    if (!cleanTopic || cleanTopic.length < 2) continue;
+    if (!cleanTopic || cleanTopic.length === 0) continue;
 
-    // Check if line is just administrative description
-    if (cleanTopic.length > 120 && !cleanTopic.includes(',') && !cleanTopic.includes(';')) {
+    // Check if line is just long administrative description
+    if (cleanTopic.length > 150 && !cleanTopic.includes(',') && !cleanTopic.includes(';')) {
       continue;
     }
 
-    // If a line contains comma/semicolon separated items e.g. "Variables, Data Types, Input and Output"
-    if (cleanTopic.includes(',') && !cleanTopic.includes('(') && cleanTopic.split(',').length >= 3) {
-      const subParts = cleanTopic.split(',').map(p => p.trim()).filter(p => p.length >= 2);
-      for (const part of subParts) {
-        const est = estimateTopicDifficulty(part, currentCourseTitle);
-        currentItems.push({
-          title: part,
-          normalizedTitle: part,
-          difficulty: est.difficulty,
-          targetMinutes: est.targetMinutes,
-          estimatedMinutes: est.targetMinutes,
-        });
+    // If a line contains comma/semicolon separated items e.g. "Variables, Loops, Functions, API Keys"
+    if ((cleanTopic.includes(',') || cleanTopic.includes(';')) && !cleanTopic.includes('(')) {
+      const delimiter = cleanTopic.includes(';') ? ';' : ',';
+      const subParts = cleanTopic.split(delimiter).map(p => p.trim()).filter(p => p.length > 0);
+      if (subParts.length >= 2) {
+        for (const part of subParts) {
+          const est = estimateTopicDifficulty(part, currentCourseTitle);
+          currentItems.push({
+            title: part,
+            normalizedTitle: part,
+            difficulty: est.difficulty,
+            targetMinutes: est.targetMinutes,
+            estimatedMinutes: est.targetMinutes,
+          });
+        }
+        continue;
       }
-    } else {
-      const est = estimateTopicDifficulty(cleanTopic, currentCourseTitle);
-      currentItems.push({
-        title: cleanTopic,
-        normalizedTitle: cleanTopic,
-        difficulty: est.difficulty,
-        targetMinutes: est.targetMinutes,
-        estimatedMinutes: est.targetMinutes,
-      });
     }
+
+    const est = estimateTopicDifficulty(cleanTopic, currentCourseTitle);
+    currentItems.push({
+      title: cleanTopic,
+      normalizedTitle: cleanTopic,
+      difficulty: est.difficulty,
+      targetMinutes: est.targetMinutes,
+      estimatedMinutes: est.targetMinutes,
+    });
   }
 
   if (currentItems.length > 0) {
@@ -276,7 +282,7 @@ export function parseSyllabusTextLocally(rawText: string, defaultSubjectTitle: s
   }
 
   // If no unit headers were found and all items are in one bucket
-  if (courses.length === 0 && currentItems.length === 0 && lines.length > 0) {
+  if (courses.length === 0 && lines.length > 0) {
     const defaultItems: ExtractedTodoItem[] = lines.map(line => {
       const clean = line.replace(/^[\s•\-\*–—\d\.\)\:]+/, '').trim();
       const est = estimateTopicDifficulty(clean);
@@ -287,7 +293,7 @@ export function parseSyllabusTextLocally(rawText: string, defaultSubjectTitle: s
         targetMinutes: est.targetMinutes,
         estimatedMinutes: est.targetMinutes,
       };
-    }).filter(i => i.title.length > 1);
+    }).filter(i => i.title.length > 0);
 
     courses.push({
       title: `${defaultSubjectTitle} Curriculum`,

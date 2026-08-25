@@ -54,27 +54,12 @@ export const DailyMission: React.FC<DailyMissionProps> = ({
     const targetId = topic.todoItemId || topic.topicId || topic.id || topic.title;
     if (!targetId) return;
 
-    // Save to local storage cache for instant persistence
-    try {
-      const savedCompleted = JSON.parse(localStorage.getItem('aniskill_completed_topics') || '[]');
-      if (!savedCompleted.includes(targetId)) {
-        savedCompleted.push(targetId);
-        localStorage.setItem('aniskill_completed_topics', JSON.stringify(savedCompleted));
-      }
-    } catch {}
-
-    // Call API
-    await completeTopic(targetId, true);
-
-    // Optimistically update daily mission
-    updateDailyMission({
-      scheduledTopics: (dailyMission.scheduledTopics || []).map((t: any) => {
-        if ((t.todoItemId || t.topicId || t.title) === targetId || t.id === targetId) {
-          return { ...t, completed: true, status: 'COMPLETED' };
-        }
-        return t;
-      }),
-    });
+    // Call API with sequential verification
+    const res = await completeTopic(targetId, true);
+    if (!res.success) {
+      alert(res.error || 'Cannot complete topic out of sequence.');
+      return;
+    }
   };
 
   const handleEndTraining = async () => {

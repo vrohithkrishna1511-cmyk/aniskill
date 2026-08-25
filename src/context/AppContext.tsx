@@ -7,6 +7,7 @@ import {
   Syllabus, 
   Subject,
   DailyMission, 
+  ScheduledTodoItem,
   Rival, 
   Achievement, 
   JiraiyaMood, 
@@ -74,9 +75,18 @@ interface AppContextType {
 
   // Topic Completion & Management
   toggleTopicCompletion: (subjectId: string, chapterId: string, topicId: string) => Promise<void>;
-  completeTopic: (topicId: string, completed?: boolean) => Promise<boolean>;
+  completeTopic: (topicId: string, completed?: boolean) => Promise<{ success: boolean; error?: string }>;
   deleteTopic: (topicId: string) => Promise<boolean>;
   addTopic: (subjectId: string, title: string, courseId?: string) => Promise<boolean>;
+  getSubjectProgression: (subjectId: string) => {
+    allTopics: any[];
+    completedTopics: any[];
+    currentTopic: any | null;
+    lockedTopics: any[];
+    totalCount: number;
+    completedCount: number;
+    currentIndex: number;
+  };
 
   // Syllabus Overhaul additions
   addSubject: (name: string) => Promise<{ success: boolean; subject?: any; error?: string }>;
@@ -160,73 +170,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return val.trim();
   };
 
-  // Sync profile & syllabus from authenticated NextAuth session
-  useEffect(() => {
-    if (authStatus === 'authenticated') {
-      fetch('/api/user/profile')
-        .then((res) => res.json())
-        .then((data) => {
-          if (data.success && data.user) {
-            const dbUser = data.user;
-            const cleanName = sanitizeName(dbUser.shinobiName || dbUser.name || session?.user?.name);
-            setUserProfile((prev) => ({
-              ...prev,
-              name: cleanName,
-              ninjaIdentity: cleanName,
-              nickname: (dbUser.nickname as NicknameType) || '',
-              rank: dbUser.rank || 'NINJA_STUDENT',
-              currentStreak: dbUser.currentStreak ?? 0,
-              bestStreak: dbUser.bestStreak ?? 0,
-              chakra: dbUser.chakra ?? 0,
-              totalXp: dbUser.totalXp ?? 0,
-              dailyTimeCommitmentMinutes: dbUser.dailyAvailableMinutes ?? 0,
-              avatarUrl: dbUser.avatarUrl || session?.user?.image || '',
-              lastActiveDate: dbUser.lastActiveDate || '',
-            }));
-          }
-        })
-        .catch((err) => console.error('Error syncing profile from NextAuth session:', err));
-
-      refreshSyllabus();
-    }
-  }, [authStatus, session]);
-
-  // Do not show profile setup modal automatically on unauthenticated state
-
-  const saveProfileToBackend = async (data: { shinobiName: string; nickname: NicknameType; dailyAvailableMinutes: number }) => {
-    const cleanName = sanitizeName(data.shinobiName);
-    try {
-      setUserProfile((prev) => {
-        const updated = {
-          ...prev,
-          name: cleanName,
-          ninjaIdentity: cleanName,
-          nickname: data.nickname,
-          dailyTimeCommitmentMinutes: data.dailyAvailableMinutes,
-        };
-        localStorage.setItem('aniskill_profile_overhaul', JSON.stringify(updated));
-        return updated;
-      });
-
-      localStorage.setItem('aniskill_profile_setup_done', 'true');
-      setShowProfileSetupModal(false);
-
-      await fetch('/api/user/profile', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          shinobiName: cleanName,
-          nickname: data.nickname,
-          dailyAvailableMinutes: data.dailyAvailableMinutes,
-        }),
-      });
-    } catch (e) {
-      console.error('Error saving profile to backend:', e);
-    }
-  };
-
   // Fetch real database syllabus tree (Authoritative database source of truth)
   const refreshSyllabus = async () => {
+    if (authStatus !== 'authenticated') {
+      return [];
+    }
     try {
       const res = await fetch('/api/syllabus/tree');
       const data = await res.json();
@@ -295,9 +243,74 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return [];
   };
 
-  // Load from database and session on mount (safe for Next.js SSR hydration)
+  const saveProfileToBackend = async (data: { shinobiName: string; nickname: NicknameType; dailyAvailableMinutes: number }) => {
+    const cleanName = sanitizeName(data.shinobiName);
+    try {
+      setUserProfile((prev) => {
+        const updated = {
+          ...prev,
+          name: cleanName,
+          ninjaIdentity: cleanName,
+          nickname: data.nickname,
+          dailyTimeCommitmentMinutes: data.dailyAvailableMinutes,
+        };
+        localStorage.setItem('aniskill_profile_overhaul', JSON.stringify(updated));
+        return updated;
+      });
+
+      localStorage.setItem('aniskill_profile_setup_done', 'true');
+      setShowProfileSetupModal(false);
+
+      await fetch('/api/user/profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          shinobiName: cleanName,
+          nickname: data.nickname,
+          dailyAvailableMinutes: data.dailyAvailableMinutes,
+        }),
+      });
+    } catch (e) {
+      console.error('Error saving profile to backend:', e);
+    }
+  };
+
+  // Sync profile & syllabus strictly when authenticated
   useEffect(() => {
-    refreshSyllabus();
+    if (authStatus === 'authenticated') {
+      fetch('/api/user/profile')
+        .then((res) => res.json())
+        .then((data) => {
+          if (data.success && data.user) {
+            const dbUser = data.user;
+            const cleanName = sanitizeName(dbUser.shinobiName || dbUser.name || session?.user?.name);
+            setUserProfile((prev) => ({
+              ...prev,
+              name: cleanName,
+              ninjaIdentity: cleanName,
+              nickname: (dbUser.nickname as NicknameType) || '',
+              rank: dbUser.rank || 'NINJA_STUDENT',
+              currentStreak: dbUser.currentStreak ?? 0,
+              bestStreak: dbUser.bestStreak ?? 0,
+              chakra: dbUser.chakra ?? 0,
+              totalXp: dbUser.totalXp ?? 0,
+              dailyTimeCommitmentMinutes: dbUser.dailyAvailableMinutes ?? 0,
+              avatarUrl: dbUser.avatarUrl || session?.user?.image || '',
+              lastActiveDate: dbUser.lastActiveDate || '',
+            }));
+          }
+        })
+        .catch((err) => console.error('Error syncing profile from NextAuth session:', err));
+
+      refreshSyllabus();
+    } else if (authStatus === 'unauthenticated') {
+      // Clear syllabus to prevent leaking or mixing data
+      setSyllabus(INITIAL_SYLLABUS);
+    }
+  }, [authStatus, session]);
+
+  // Load from session on mount (safe for Next.js SSR hydration)
+  useEffect(() => {
     const savedIntro = localStorage.getItem('aniskill_intro_seen');
     if (savedIntro === 'true') {
       setIntroSeenState(true);
@@ -307,7 +320,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (savedDailyMission) {
       try {
         const parsedMission = JSON.parse(savedDailyMission);
-        if (parsedMission.id === 'mis-today' || parsedMission.subjectName === 'No Active Quest' && (!parsedMission.scheduledTopics || parsedMission.scheduledTopics.length === 0)) {
+        if (parsedMission.id === 'mis-today' || (parsedMission.subjectName === 'No Active Quest' && (!parsedMission.scheduledTopics || parsedMission.scheduledTopics.length === 0))) {
           setDailyMission(INITIAL_DAILY_MISSION);
         } else {
           setDailyMission(parsedMission);
@@ -333,32 +346,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         console.error('Error loading profile', e);
       }
     }
-
-    // Sync with backend SQLite DB
-    fetch('/api/user/profile')
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.success && data.user) {
-          const dbName = sanitizeName(data.user.shinobiName || data.user.name);
-          setUserProfile((prev) => {
-            const updated = {
-              ...prev,
-              name: dbName,
-              ninjaIdentity: dbName,
-              nickname: (data.user.nickname as NicknameType) || prev.nickname,
-              rank: data.user.rank || prev.rank,
-              currentStreak: data.user.currentStreak ?? prev.currentStreak,
-              bestStreak: data.user.bestStreak ?? prev.bestStreak,
-              chakra: data.user.chakra ?? prev.chakra ?? 0,
-              totalXp: data.user.totalXp ?? prev.totalXp ?? 0,
-              dailyTimeCommitmentMinutes: data.user.dailyAvailableMinutes ?? prev.dailyTimeCommitmentMinutes,
-            };
-            localStorage.setItem('aniskill_profile_overhaul', JSON.stringify(updated));
-            return updated;
-          });
-        }
-      })
-      .catch((err) => console.error('Error syncing backend profile:', err));
 
     // Load timer settings
     const savedTimerMode = localStorage.getItem('aniskill_timer_mode');
@@ -703,73 +690,113 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const generateDailyPlan = (subjectIds: string[], availableMinutes: number) => {
-    if (subjectIds.length === 0 || availableMinutes <= 0) return;
+  const getSubjectProgression = (subjectId: string) => {
+    const subject = syllabus.subjects.find((s) => s.id === subjectId);
+    if (!subject) {
+      return {
+        allTopics: [],
+        completedTopics: [],
+        currentTopic: null,
+        lockedTopics: [],
+        totalCount: 0,
+        completedCount: 0,
+        currentIndex: -1,
+      };
+    }
 
-    const selectedSubjects = syllabus.subjects.filter(sub => subjectIds.includes(sub.id));
-    const allIncompleteTopics: any[] = [];
-    
-    selectedSubjects.forEach(sub => {
-      (sub.courses || sub.chapters || []).forEach(chap => {
-        (chap.todoItems || chap.topics || []).forEach((topic: any) => {
-          if (!topic.completed && topic.status !== 'COMPLETED') {
-            const targetM = topic.targetMinutes || topic.estimatedMinutes || 20;
-            allIncompleteTopics.push({
-              todoItemId: topic.id,
-              topicId: topic.id,
-              courseId: chap.id,
-              chapterId: chap.id,
-              subjectId: sub.id,
-              title: topic.title,
-              normalizedTitle: topic.normalizedTitle || topic.title,
-              subjectName: sub.title,
-              completed: false,
-              requiredMinutes: targetM,
-              difficulty: topic.difficulty || 'MEDIUM',
-              estimatedMinMinutes: topic.estimatedMinMinutes || 15,
-              estimatedMaxMinutes: topic.estimatedMaxMinutes || 30,
-              targetMinutes: targetM,
-              actualMinutes: topic.actualMinutes || 0,
-              status: 'PLANNED'
-            });
-          }
+    const allTopics: any[] = [];
+    (subject.courses || subject.chapters || []).forEach((c) => {
+      (c.todoItems || c.topics || []).forEach((t) => {
+        allTopics.push({
+          ...t,
+          courseId: c.id,
+          courseTitle: c.title,
+          subjectId: subject.id,
+          subjectName: subject.title,
         });
       });
     });
 
-    let remainingMinutes = availableMinutes;
-    const scheduledTopics: any[] = [];
-    
-    for (const item of allIncompleteTopics) {
-      if (remainingMinutes >= item.requiredMinutes) {
-        scheduledTopics.push(item);
-        remainingMinutes -= item.requiredMinutes;
-      } else if (scheduledTopics.length === 0) {
-        // Include at least one topic if available time is smaller than first topic's target
-        scheduledTopics.push(item);
-        break;
+    const completedTopics: any[] = [];
+    const lockedTopics: any[] = [];
+    let currentTopic: any | null = null;
+    let currentIndex = -1;
+
+    for (let i = 0; i < allTopics.length; i++) {
+      const t = allTopics[i];
+      const isDone = Boolean(t.completed || t.status === 'COMPLETED');
+      if (isDone) {
+        completedTopics.push(t);
+      } else if (!currentTopic) {
+        currentTopic = t;
+        currentIndex = i;
       } else {
-        break;
+        lockedTopics.push(t);
       }
     }
 
-    const subjectName = selectedSubjects.map(s => s.title).join(' + ') || 'No Active Quest';
+    return {
+      allTopics,
+      completedTopics,
+      currentTopic,
+      lockedTopics,
+      totalCount: allTopics.length,
+      completedCount: completedTopics.length,
+      currentIndex,
+    };
+  };
 
-    setDailyMission({
+  const generateDailyPlan = (subjectIds: string[], availableMinutes: number) => {
+    if (subjectIds.length === 0 || availableMinutes <= 0) return;
+
+    const targetSubjectId = subjectIds[0];
+    const subject = syllabus.subjects.find((s) => s.id === targetSubjectId);
+    if (!subject) return;
+
+    const progression = getSubjectProgression(targetSubjectId);
+    const activeTargetTopic = progression.currentTopic || progression.allTopics[0];
+    if (!activeTargetTopic) return;
+
+    const targetM = activeTargetTopic.targetMinutes || activeTargetTopic.estimatedMinutes || 20;
+    const isDone = Boolean(activeTargetTopic.completed || activeTargetTopic.status === 'COMPLETED');
+    const scheduledTopic: ScheduledTodoItem = {
+      todoItemId: activeTargetTopic.id,
+      topicId: activeTargetTopic.id,
+      id: activeTargetTopic.id,
+      courseId: activeTargetTopic.courseId,
+      chapterId: activeTargetTopic.courseId,
+      subjectId: subject.id,
+      subjectName: subject.title,
+      title: activeTargetTopic.title,
+      normalizedTitle: activeTargetTopic.normalizedTitle || activeTargetTopic.title,
+      completed: isDone,
+      requiredMinutes: targetM,
+      difficulty: (activeTargetTopic.difficulty as any) || 'MEDIUM',
+      estimatedMinMinutes: activeTargetTopic.estimatedMinMinutes || 15,
+      estimatedMaxMinutes: activeTargetTopic.estimatedMaxMinutes || 30,
+      targetMinutes: targetM,
+      actualMinutes: activeTargetTopic.actualMinutes || 0,
+      status: isDone ? 'COMPLETED' : 'PLANNED',
+    };
+
+    const newMission: DailyMission = {
       id: `mis-${Date.now()}`,
       date: new Date().toISOString().split('T')[0],
-      subjectId: subjectIds[0] || '',
-      subjectName,
-      topicIds: scheduledTopics.map(t => t.topicId || t.todoItemId || t.id),
-      topicTitles: scheduledTopics.map(t => t.title),
+      subjectId: subject.id,
+      subjectName: subject.title,
+      topicIds: [scheduledTopic.topicId || scheduledTopic.id || ''],
+      topicTitles: [scheduledTopic.title],
       requiredSeconds: availableMinutes * 60,
       completedSeconds: 0,
       isCompleted: false,
       isVerified: false,
       proofScreenshots: [],
-      selectedSubjectIds: subjectIds,
-      scheduledTopics: scheduledTopics
-    });
+      selectedSubjectIds: [subject.id],
+      scheduledTopics: [scheduledTopic],
+    };
+
+    setDailyMission(newMission);
+    localStorage.setItem('aniskill_daily_mission_overhaul', JSON.stringify(newMission));
   };
 
   const resetDailyMissionForNextSubject = () => {
@@ -780,7 +807,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setIsFocusMode(false);
   };
 
-  const completeTopic = async (topicId: string, completed: boolean = true): Promise<boolean> => {
+  const completeTopic = async (topicId: string, completed: boolean = true): Promise<{ success: boolean; error?: string }> => {
     try {
       const res = await fetch('/api/syllabus/tree', {
         method: 'PATCH',
@@ -793,15 +820,78 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const data = await res.json();
       if (data.success) {
         if (data.chakra !== undefined) {
-          setUserProfile(prev => ({ ...prev, chakra: data.chakra }));
+          setUserProfile((prev) => ({ ...prev, chakra: data.chakra }));
         }
-        await refreshSyllabus();
-        return true;
+        const freshSubjects = await refreshSyllabus();
+
+        // If dailyMission is currently active for this subject, advance to next unlocked topic
+        if (dailyMission.subjectId && Array.isArray(freshSubjects) && freshSubjects.length > 0) {
+          const targetSub = freshSubjects.find((s: any) => s.id === dailyMission.subjectId);
+          if (targetSub) {
+            const allOrdered: any[] = [];
+            (targetSub.courses || targetSub.chapters || []).forEach((c: any) => {
+              (c.todoItems || c.topics || []).forEach((t: any) => {
+                allOrdered.push({
+                  ...t,
+                  courseId: c.id,
+                  subjectId: targetSub.id,
+                  subjectName: targetSub.title,
+                });
+              });
+            });
+
+            // Find first incomplete topic in sequence (the newly unlocked current topic)
+            const nextUnlocked = allOrdered.find((t: any) => !t.completed && t.status !== 'COMPLETED');
+            if (nextUnlocked) {
+              const diff = nextUnlocked.difficulty || 'MODERATE';
+              const targetM = nextUnlocked.targetMinutes || nextUnlocked.estimatedMinutes || (diff === 'EASY' ? 15 : diff === 'ADVANCED' ? 45 : diff === 'HARD' ? 30 : 20);
+              const nextScheduledTopic: ScheduledTodoItem = {
+                id: nextUnlocked.id,
+                todoItemId: nextUnlocked.id,
+                topicId: nextUnlocked.id,
+                courseId: nextUnlocked.courseId,
+                chapterId: nextUnlocked.courseId,
+                subjectId: targetSub.id,
+                subjectName: targetSub.title,
+                title: nextUnlocked.title,
+                normalizedTitle: nextUnlocked.normalizedTitle || nextUnlocked.title,
+                completed: false,
+                requiredMinutes: targetM,
+                difficulty: diff as any,
+                targetMinutes: targetM,
+                actualMinutes: nextUnlocked.actualMinutes || 0,
+                status: 'PLANNED',
+              };
+
+              const updatedMission: DailyMission = {
+                ...dailyMission,
+                topicIds: [nextUnlocked.id],
+                topicTitles: [nextUnlocked.title],
+                scheduledTopics: [nextScheduledTopic],
+                isCompleted: false,
+              };
+
+              setDailyMission(updatedMission);
+              localStorage.setItem('aniskill_daily_mission_overhaul', JSON.stringify(updatedMission));
+            } else if (allOrdered.length > 0) {
+              // All topics in subject are now completed!
+              const updatedMission: DailyMission = {
+                ...dailyMission,
+                isCompleted: true,
+                scheduledTopics: (dailyMission.scheduledTopics || []).map(t => ({ ...t, completed: true, status: 'COMPLETED' })),
+              };
+              setDailyMission(updatedMission);
+              localStorage.setItem('aniskill_daily_mission_overhaul', JSON.stringify(updatedMission));
+            }
+          }
+        }
+
+        return { success: true };
       }
-      return false;
-    } catch (e) {
+      return { success: false, error: data.error || 'Failed to complete topic.' };
+    } catch (e: any) {
       console.error('Error completing topic:', e);
-      return false;
+      return { success: false, error: e.message || 'Error completing topic.' };
     }
   };
 
@@ -1015,6 +1105,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       completeTopic,
       addTopic,
       deleteTopic,
+      getSubjectProgression,
       addSubject,
       saveSubjectTopics,
       deleteSubject,

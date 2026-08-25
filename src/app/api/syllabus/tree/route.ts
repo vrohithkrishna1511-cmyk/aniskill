@@ -3,43 +3,39 @@ import { prisma } from '@/lib/prisma';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 
-// Helper to resolve authenticated user
-async function resolveUser(req: NextRequest, queryEmail?: string | null) {
+// Helper to resolve authenticated user from NextAuth session
+async function resolveUser(req: NextRequest) {
   let session = null;
   try {
     session = await getServerSession(authOptions);
   } catch {
     session = null;
   }
-  const email = (session?.user?.email || queryEmail || 'shinobi@aniskill.local').toLowerCase().trim();
-
-  let user = await prisma.user.findUnique({ where: { email } });
-  if (!user) {
-    user = await prisma.user.create({
-      data: {
-        email,
-        name: session?.user?.name || '',
-        shinobiName: session?.user?.name || '',
-        nickname: null,
-        rank: 'NINJA_STUDENT',
-        chakra: 0,
-        totalXp: 0,
-        dailyAvailableMinutes: 0,
-      },
-    });
+  const email = session?.user?.email?.toLowerCase().trim();
+  if (!email) {
+    return null;
   }
+
+  const user = await prisma.user.findUnique({ where: { email } });
   return user;
 }
 
-// GET /api/syllabus/tree - Fetch all subjects, courses, and topics for the user
+// GET /api/syllabus/tree - Fetch all subjects, courses, and topics for the user (or single subject if subjectId provided)
 export async function GET(req: NextRequest) {
   try {
+    const user = await resolveUser(req);
+    if (!user) {
+      return NextResponse.json({ success: false, error: 'Unauthorized. Please sign in.' }, { status: 401 });
+    }
+
     const { searchParams } = new URL(req.url);
-    const queryEmail = searchParams.get('email');
-    const user = await resolveUser(req, queryEmail);
+    const subjectId = searchParams.get('subjectId');
 
     const dbSubjects = await prisma.subject.findMany({
-      where: { userId: user.id },
+      where: {
+        userId: user.id,
+        ...(subjectId ? { id: subjectId } : {}),
+      },
       include: {
         courses: {
           include: {
@@ -52,6 +48,13 @@ export async function GET(req: NextRequest) {
       },
       orderBy: { order: 'asc' },
     });
+
+    if (subjectId && dbSubjects.length === 0) {
+      return NextResponse.json({
+        success: false,
+        error: 'Subject not found or access denied.',
+      }, { status: 404 });
+    }
 
     const subjects = dbSubjects.map((s) => ({
       ...s,
@@ -87,7 +90,11 @@ export async function GET(req: NextRequest) {
       })),
     }));
 
-    return NextResponse.json({ success: true, subjects });
+    return NextResponse.json({
+      success: true,
+      subjects,
+      subject: subjectId ? subjects[0] : undefined,
+    });
   } catch (error: any) {
     console.error('API /syllabus/tree GET error:', error);
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });
@@ -97,9 +104,11 @@ export async function GET(req: NextRequest) {
 // POST /api/syllabus/tree - Create Subject, Course, or Topic
 export async function POST(req: NextRequest) {
   try {
-    const { searchParams } = new URL(req.url);
+    const user = await resolveUser(req);
+    if (!user) {
+      return NextResponse.json({ success: false, error: 'Unauthorized. Please sign in.' }, { status: 401 });
+    }
     const body = await req.json();
-    const user = await resolveUser(req, searchParams.get('email') || body.email);
     const { action = 'CREATE_SUBJECT', title, icon, color, subjectId, courseId, estimatedMinutes, difficulty } = body;
 
     // 1. CREATE SUBJECT
@@ -461,8 +470,11 @@ export async function POST(req: NextRequest) {
 // DELETE /api/syllabus/tree - Delete Subject, Course, or Topic
 export async function DELETE(req: NextRequest) {
   try {
+    const user = await resolveUser(req);
+    if (!user) {
+      return NextResponse.json({ success: false, error: 'Unauthorized. Please sign in.' }, { status: 401 });
+    }
     const { searchParams } = new URL(req.url);
-    const user = await resolveUser(req, searchParams.get('email'));
     const subjectId = searchParams.get('subjectId');
     const courseId = searchParams.get('courseId');
     const topicId = searchParams.get('topicId') || searchParams.get('todoItemId');
@@ -540,9 +552,11 @@ export async function DELETE(req: NextRequest) {
 // PATCH /api/syllabus/tree - Mark Topic Completed or update progress
 export async function PATCH(req: NextRequest) {
   try {
-    const { searchParams } = new URL(req.url);
+    const user = await resolveUser(req);
+    if (!user) {
+      return NextResponse.json({ success: false, error: 'Unauthorized. Please sign in.' }, { status: 401 });
+    }
     const body = await req.json();
-    const user = await resolveUser(req, searchParams.get('email') || body.email);
     const { todoItemId, topicId, status, progress, quizScore, actualMinutes } = body;
     const targetId = todoItemId || topicId;
 
@@ -557,6 +571,9 @@ export async function PATCH(req: NextRequest) {
           { title: targetId, course: { subject: { userId: user.id } } },
         ],
       },
+      include: {
+        course: true,
+      },
     });
 
     if (!item) {
@@ -565,6 +582,35 @@ export async function PATCH(req: NextRequest) {
 
     const wasCompleted = item.status === 'COMPLETED';
     const isNowCompleted = status === 'COMPLETED' || (status === undefined && progress === 1.0);
+
+    // Enforce Sequential Completion: All previous topics in this subject must be completed first!
+    if (isNowCompleted && !wasCompleted) {
+      const subjectWithTopics = await prisma.subject.findFirst({
+        where: { id: item.course.subjectId, userId: user.id },
+        include: {
+          courses: {
+            include: {
+              todoItems: { orderBy: { order: 'asc' } },
+            },
+            orderBy: { order: 'asc' },
+          },
+        },
+      });
+
+      if (subjectWithTopics) {
+        const allOrderedTopics = subjectWithTopics.courses.flatMap((c) => c.todoItems);
+        const targetIndex = allOrderedTopics.findIndex((t) => t.id === item.id);
+        if (targetIndex > 0) {
+          const incompletePredecessor = allOrderedTopics.slice(0, targetIndex).find((t) => t.status !== 'COMPLETED');
+          if (incompletePredecessor) {
+            return NextResponse.json({
+              success: false,
+              error: `Cannot complete "${item.title}" out of sequence. Previous topic "${incompletePredecessor.title}" must be completed first.`,
+            }, { status: 400 });
+          }
+        }
+      }
+    }
 
     const updatedItem = await prisma.todoItem.update({
       where: { id: item.id },

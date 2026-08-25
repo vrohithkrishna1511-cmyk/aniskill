@@ -10,12 +10,16 @@ interface SyllabusUploaderProps {
   onAnalyze: (files: string[]) => void;
   title?: string;
   subtitle?: string;
+  subjectId?: string | null;
+  subjectTitle?: string | null;
 }
 
 export const SyllabusUploader: React.FC<SyllabusUploaderProps> = ({
   onAnalyze,
   title = "SHOW ME YOUR TRAINING GROUND",
-  subtitle = "Upload screenshots of your complete syllabus from your learning portal."
+  subtitle = "Upload screenshots of your complete syllabus from your learning portal.",
+  subjectId = null,
+  subjectTitle = null
 }) => {
   const { refreshSyllabus } = useApp();
   const [images, setImages] = useState<string[]>([]);
@@ -65,11 +69,15 @@ export const SyllabusUploader: React.FC<SyllabusUploaderProps> = ({
     try {
       setIsProcessing(true);
       setUploadError(null);
-      // Post to upload API
+      // Post to upload API with explicit subject ownership
       const uploadRes = await fetch('/api/syllabus/upload', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ images }),
+        body: JSON.stringify({
+          images,
+          ...(subjectId ? { subjectId } : {}),
+          ...(subjectTitle ? { subjectTitle } : {}),
+        }),
       });
       const uploadData = await uploadRes.json();
 

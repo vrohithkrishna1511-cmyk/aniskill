@@ -24,11 +24,49 @@ if (!process.env.NEXTAUTH_URL || (process.env.NODE_ENV === 'production' && proce
   process.env.NEXTAUTH_URL = authBaseUrl;
 }
 
-const isProduction = process.env.NODE_ENV === 'production' || authBaseUrl.startsWith('https://');
-
+const isProduction = process.env.NODE_ENV === 'production' && !authBaseUrl.includes('localhost') && authBaseUrl.startsWith('https://');
 
 export const authOptions: NextAuthOptions = {
   useSecureCookies: isProduction,
+  session: {
+    strategy: 'jwt',
+    maxAge: 30 * 24 * 60 * 60, // 30 days persistent authentication
+    updateAge: 24 * 60 * 60, // 24 hours session refresh
+  },
+  jwt: {
+    maxAge: 30 * 24 * 60 * 60, // 30 days
+  },
+  cookies: {
+    sessionToken: {
+      name: isProduction ? '__Secure-next-auth.session-token' : 'next-auth.session-token',
+      options: {
+        httpOnly: true,
+        sameSite: 'lax',
+        path: '/',
+        secure: isProduction,
+        maxAge: 30 * 24 * 60 * 60, // 30 days (persists across browser tab closures and restarts)
+      },
+    },
+    callbackUrl: {
+      name: isProduction ? '__Secure-next-auth.callback-url' : 'next-auth.callback-url',
+      options: {
+        sameSite: 'lax',
+        path: '/',
+        secure: isProduction,
+        maxAge: 30 * 24 * 60 * 60,
+      },
+    },
+    csrfToken: {
+      name: isProduction ? '__Host-next-auth.csrf-token' : 'next-auth.csrf-token',
+      options: {
+        httpOnly: true,
+        sameSite: 'lax',
+        path: '/',
+        secure: isProduction,
+        maxAge: 30 * 24 * 60 * 60,
+      },
+    },
+  },
   providers: [
     GoogleProvider({
       clientId: process.env.GOOGLE_CLIENT_ID || '',
@@ -139,16 +177,21 @@ export const authOptions: NextAuthOptions = {
       return true;
     },
     async session({ session, token }) {
-      if (session?.user?.email) {
+      const email = session?.user?.email || (token?.email as string) || '';
+      if (email) {
         try {
-          const email = session.user.email.toLowerCase().trim();
-          const dbUser = await prisma.user.findUnique({ where: { email } });
+          const dbUser = await prisma.user.findUnique({ where: { email: email.toLowerCase().trim() } });
           if (dbUser) {
-            (session.user as any).id = dbUser.id;
-            (session.user as any).shinobiName = dbUser.shinobiName || dbUser.name || session.user.name;
-            (session.user as any).rank = dbUser.rank;
-            (session.user as any).avatarUrl = dbUser.avatarUrl || session.user.image;
-            session.user.name = dbUser.name || dbUser.shinobiName || session.user.name || 'Shinobi Learner';
+            session.user = {
+              ...session.user,
+              id: dbUser.id,
+              name: dbUser.name || dbUser.shinobiName || session.user?.name || 'Shinobi Learner',
+              email: dbUser.email,
+              shinobiName: dbUser.shinobiName || dbUser.name || '',
+              rank: dbUser.rank,
+              avatarUrl: dbUser.avatarUrl || session.user?.image || '',
+              image: dbUser.avatarUrl || session.user?.image || '',
+            } as any;
           }
         } catch (err) {
           console.error('Error attaching dbUser to session:', err);
@@ -156,9 +199,15 @@ export const authOptions: NextAuthOptions = {
       }
       return session;
     },
-    async jwt({ token, user }) {
+    async jwt({ token, user, trigger, session }) {
       if (user) {
+        token.id = user.id;
         token.sub = user.id;
+        token.email = user.email;
+        token.name = user.name;
+      }
+      if (trigger === 'update' && session?.user) {
+        token.name = session.user.name || token.name;
       }
       return token;
     },

@@ -33,7 +33,12 @@ export default function TrainingPage() {
 
   // Multi-stage training flow state
   const [stage, setStage] = useState<TrainingStage>('SUBJECT_SELECT');
-  const [selectedSubjectId, setSelectedSubjectId] = useState<string | null>(null);
+  const [selectedSubjectId, setSelectedSubjectId] = useState<string | null>(() => {
+    if (typeof window !== 'undefined') {
+      return localStorage.getItem('aniskill_active_subject_id') || null;
+    }
+    return null;
+  });
   const [selectedTopicIds, setSelectedTopicIds] = useState<string[]>([]);
   const [completedTopicIds, setCompletedTopicIds] = useState<Set<string>>(new Set());
 
@@ -42,13 +47,13 @@ export default function TrainingPage() {
     refreshSyllabus();
   }, []);
 
-  // Reconcile completed topics from user database syllabus + localStorage
+  // Reconcile completed topics from user database syllabus
   useEffect(() => {
     const completedSet = new Set<string>();
 
     if (syllabus && Array.isArray(syllabus.subjects)) {
-      syllabus.subjects.forEach(sub => {
-        (sub.courses || sub.chapters || []).forEach(chap => {
+      syllabus.subjects.forEach((sub) => {
+        (sub.courses || sub.chapters || []).forEach((chap) => {
           (chap.todoItems || chap.topics || []).forEach((t: any) => {
             if (t.completed || t.status === 'COMPLETED') {
               if (t.id) completedSet.add(t.id);
@@ -59,24 +64,18 @@ export default function TrainingPage() {
       });
     }
 
-    try {
-      const savedCompleted = JSON.parse(localStorage.getItem('aniskill_completed_topics') || '[]');
-      if (Array.isArray(savedCompleted)) {
-        savedCompleted.forEach(id => completedSet.add(id));
-      }
-    } catch {}
-
     setCompletedTopicIds(completedSet);
   }, [syllabus]);
 
   // Validate selectedSubjectId against live syllabus.subjects
   useEffect(() => {
-    if (selectedSubjectId && syllabus.subjects) {
-      const exists = syllabus.subjects.some(s => s.id === selectedSubjectId);
+    if (selectedSubjectId && syllabus.subjects && syllabus.subjects.length > 0) {
+      const exists = syllabus.subjects.some((s) => s.id === selectedSubjectId);
       if (!exists) {
         setSelectedSubjectId(null);
         setSelectedTopicIds([]);
         setStage('SUBJECT_SELECT');
+        localStorage.removeItem('aniskill_active_subject_id');
       }
     }
   }, [syllabus.subjects, selectedSubjectId]);
@@ -84,12 +83,12 @@ export default function TrainingPage() {
   // Load saved mission state
   useEffect(() => {
     try {
-      // If daily mission has scheduled topics matching an existing subject, activate mission view
       if (dailyMission.scheduledTopics && dailyMission.scheduledTopics.length > 0) {
-        setStage('MISSION_ACTIVE');
         if (dailyMission.subjectId) {
           setSelectedSubjectId(dailyMission.subjectId);
+          localStorage.setItem('aniskill_active_subject_id', dailyMission.subjectId);
         }
+        setStage('MISSION_ACTIVE');
       }
     } catch (e) {
       console.error('Error hydrating training stage:', e);
@@ -98,26 +97,34 @@ export default function TrainingPage() {
 
   const activeSubject: Subject | undefined = useMemo(() => {
     if (!selectedSubjectId || !syllabus.subjects) return undefined;
-    return syllabus.subjects.find(s => s.id === selectedSubjectId);
+    return syllabus.subjects.find((s) => s.id === selectedSubjectId);
   }, [selectedSubjectId, syllabus.subjects]);
 
-  // Handler: Select Subject (Stage 1) - Strict Single Selection
+  // Handler: Select Subject (Stage 1) - Strict Sequential Topic Selection (Only Current Unlocked Topic)
   const handleSelectSubject = (subjectId: string) => {
     setSelectedSubjectId(subjectId);
+    localStorage.setItem('aniskill_active_subject_id', subjectId);
 
-    // Pre-populate with first incomplete topics of this specific database subject
-    const subject = syllabus.subjects.find(s => s.id === subjectId);
+    const subject = syllabus.subjects.find((s) => s.id === subjectId);
     if (subject) {
       const allSubjectTopics: TodoItem[] = [];
-      (subject.courses || subject.chapters || []).forEach(c => {
-        (c.todoItems || c.topics || []).forEach(t => allSubjectTopics.push(t));
+      (subject.courses || subject.chapters || []).forEach((c) => {
+        (c.todoItems || c.topics || []).forEach((t) => allSubjectTopics.push(t));
       });
 
-      const incomplete = allSubjectTopics.filter(
-        t => !t.completed && t.status !== 'COMPLETED' && !completedTopicIds.has(t.id) && !completedTopicIds.has(t.title)
+      // Find the FIRST incomplete topic in sequence (the unlocked current topic)
+      const currentUnlocked = allSubjectTopics.find(
+        (t) => !t.completed && t.status !== 'COMPLETED' && !completedTopicIds.has(t.id) && !completedTopicIds.has(t.title)
       );
-      const defaultToPick = incomplete.length > 0 ? incomplete.slice(0, 4) : allSubjectTopics.slice(0, 4);
-      setSelectedTopicIds(defaultToPick.map(t => t.id || t.title));
+
+      if (currentUnlocked) {
+        setSelectedTopicIds([currentUnlocked.id || currentUnlocked.title]);
+      } else if (allSubjectTopics.length > 0) {
+        // All completed: focus on last topic or first topic
+        setSelectedTopicIds([allSubjectTopics[0].id || allSubjectTopics[0].title]);
+      } else {
+        setSelectedTopicIds([]);
+      }
     } else {
       setSelectedTopicIds([]);
     }
@@ -129,30 +136,11 @@ export default function TrainingPage() {
     setStage('TOPIC_SELECT');
   };
 
-  // Handler: Toggle Topic selection (Stage 2)
+  // Handler: Select a topic (Only allowed if unlocked / current)
   const handleToggleTopic = (topicId: string) => {
-    setSelectedTopicIds(prev => {
-      return prev.includes(topicId)
-        ? prev.filter(id => id !== topicId)
-        : [...prev, topicId];
-    });
-  };
-
-  // Handler: Select All Topics in current subject
-  const handleSelectAllTopics = () => {
     if (!activeSubject) return;
-    const allIds: string[] = [];
-    (activeSubject.courses || activeSubject.chapters || []).forEach(c => {
-      (c.todoItems || c.topics || []).forEach(t => {
-        allIds.push(t.id || t.title);
-      });
-    });
-    setSelectedTopicIds(allIds);
-  };
-
-  // Handler: Clear all topic selections
-  const handleClearAllTopics = () => {
-    setSelectedTopicIds([]);
+    // Set as the single active training topic
+    setSelectedTopicIds([topicId]);
   };
 
   // Handler: Change Subject (Returns to Stage 1)
@@ -171,60 +159,54 @@ export default function TrainingPage() {
 
     // Collect all topics from active subject
     const allSubjectTopics: (TodoItem & { courseId?: string })[] = [];
-    (activeSubject.courses || activeSubject.chapters || []).forEach(c => {
-      (c.todoItems || c.topics || []).forEach(t => {
+    (activeSubject.courses || activeSubject.chapters || []).forEach((c) => {
+      (c.todoItems || c.topics || []).forEach((t) => {
         allSubjectTopics.push({ ...t, courseId: c.id });
       });
     });
 
-    const pickedTopics = allSubjectTopics.filter(
-      t => selectedTopicIds.includes(t.id) || selectedTopicIds.includes(t.title)
-    );
+    // Target the single chosen unlocked topic
+    const targetTopic = allSubjectTopics.find(
+      (t) => selectedTopicIds.includes(t.id) || selectedTopicIds.includes(t.title)
+    ) || allSubjectTopics[0];
 
-    // Calculate total minutes
-    const calculatedMinutes = pickedTopics.reduce(
-      (acc, t) => acc + (t.targetMinutes || t.requiredMinutes || 20),
-      0
-    );
+    if (!targetTopic) return;
+
+    const diff =
+      targetTopic.difficulty === 'EASY'
+        ? 'EASY'
+        : targetTopic.difficulty === 'COMPLEX' || targetTopic.difficulty === 'HARD' || targetTopic.difficulty === 'VERY_HARD'
+        ? 'COMPLEX'
+        : 'MODERATE';
+
+    const calculatedMinutes = targetTopic.targetMinutes || targetTopic.estimatedMinutes || (diff === 'EASY' ? 15 : diff === 'COMPLEX' ? 30 : 20);
     const configuredMinutes =
       timerMode === 'REGULAR'
         ? (regularHours * 60) + regularMinutes
         : (manualHours * 60) + manualMinutes;
     const totalMinutes = configuredMinutes > 0 ? configuredMinutes : calculatedMinutes;
 
-    // Build scheduled topics list with real database IDs
-    const scheduledTopics = pickedTopics.map(t => {
-      const isDone =
-        t.completed ||
-        t.status === 'COMPLETED' ||
-        completedTopicIds.has(t.id) ||
-        completedTopicIds.has(t.title);
+    const isDone =
+      targetTopic.completed ||
+      targetTopic.status === 'COMPLETED' ||
+      completedTopicIds.has(targetTopic.id) ||
+      completedTopicIds.has(targetTopic.title);
 
-      const diff =
-        t.difficulty === 'EASY'
-          ? 'EASY'
-          : t.difficulty === 'COMPLEX' || t.difficulty === 'HARD' || t.difficulty === 'VERY_HARD'
-          ? 'COMPLEX'
-          : 'MODERATE';
-
-      const targetM = t.targetMinutes || t.requiredMinutes || (diff === 'EASY' ? 15 : diff === 'COMPLEX' ? 30 : 20);
-
-      return {
-        id: t.id,
-        todoItemId: t.id,
-        topicId: t.id,
-        courseId: t.courseId,
-        subjectId: activeSubject.id,
-        subjectName: activeSubject.title,
-        title: t.title,
-        normalizedTitle: t.normalizedTitle || t.title,
-        completed: isDone,
-        requiredMinutes: targetM,
-        difficulty: diff as any,
-        targetMinutes: targetM,
-        status: isDone ? ('COMPLETED' as const) : ('PLANNED' as const)
-      };
-    });
+    const scheduledTopic = {
+      id: targetTopic.id,
+      todoItemId: targetTopic.id,
+      topicId: targetTopic.id,
+      courseId: targetTopic.courseId,
+      subjectId: activeSubject.id,
+      subjectName: activeSubject.title,
+      title: targetTopic.title,
+      normalizedTitle: targetTopic.normalizedTitle || targetTopic.title,
+      completed: isDone,
+      requiredMinutes: calculatedMinutes,
+      difficulty: diff as any,
+      targetMinutes: calculatedMinutes,
+      status: isDone ? ('COMPLETED' as const) : ('PLANNED' as const),
+    };
 
     // Update Daily Mission in AppContext
     const newMission = {
@@ -232,15 +214,15 @@ export default function TrainingPage() {
       date: new Date().toISOString().split('T')[0],
       subjectId: activeSubject.id,
       subjectName: activeSubject.title,
-      topicIds: pickedTopics.map(t => t.id),
-      topicTitles: pickedTopics.map(t => t.title),
+      topicIds: [targetTopic.id],
+      topicTitles: [targetTopic.title],
       requiredSeconds: totalMinutes * 60,
       completedSeconds: 0,
       isCompleted: false,
       isVerified: false,
       proofScreenshots: [],
       selectedSubjectIds: [activeSubject.id],
-      scheduledTopics
+      scheduledTopics: [scheduledTopic],
     };
 
     updateDailyMission(newMission);
@@ -382,8 +364,6 @@ export default function TrainingPage() {
                     selectedTopicIds={selectedTopicIds}
                     completedTopicIds={completedTopicIds}
                     onToggleTopic={handleToggleTopic}
-                    onSelectAll={handleSelectAllTopics}
-                    onClearAll={handleClearAllTopics}
                     onChangeSubject={handleChangeSubject}
                     onStartTraining={handleStartTrainingMission}
                   />
